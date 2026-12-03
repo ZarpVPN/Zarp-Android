@@ -5,11 +5,14 @@ interface TunnelHandle {
     val connectMs: Int
     val socksPort: Int
     val endpoint: String
+    val warpUpstream: WarpUpstream? get() = null
     fun failure(): Msg? = null
     fun strategyApplied(): Boolean = true
     fun metrics(): TunnelMetrics? = null
     fun close()
 }
+
+data class WarpUpstream(val endpoint: String, val socksPort: Int)
 
 /** Counts only; no destination, credential or payload is exposed. */
 data class TunnelMetrics(val connections: Long, val splits: Long, val fakeFlows: Long, val fakePackets: Long, val foreignConnections: Long)
@@ -101,10 +104,13 @@ data class AppSettings(
     val customEndpoints: String = "",
     val strategyCountry: String = "all",
     val useProxy: Boolean = false,
+    val cascade: Boolean = false,
     val proxyUri: String = "",
     val subscription: SubscriptionSnapshot? = null,
     /** null means all servers; keep an unavailable id until the user changes it. */
     val serverSelectionId: String? = null,
     val allowPlainServer: Boolean = false,
     val routing: RoutingSettings = RoutingSettings(),
-)
+) {
+    val usesWarp: Boolean get() = !useProxy || cascade
+}

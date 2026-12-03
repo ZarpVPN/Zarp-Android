@@ -48,6 +48,7 @@ class ProxyProfile private constructor(
 ) {
     val endpoint: String get() = if (':' in host) "[$host]:$port" else "$host:$port"
     val protocolTitle: String get() = transport.title + if (xrayOutbound != null) " / XHTTP" else ""
+    fun supportsCascade(allowPlain: Boolean): Boolean = hasTls || allowPlain
     val displayName: String get() = label ?: "$protocolTitle: $endpoint"
     val security: String get() = xrayOutbound?.get("streamSettings")?.jsonObject?.get("security")?.jsonPrimitive?.content
         ?: if (!hasTls) "none" else if (outbound["tls"]?.jsonObject?.containsKey("reality") == true) "reality" else "tls"

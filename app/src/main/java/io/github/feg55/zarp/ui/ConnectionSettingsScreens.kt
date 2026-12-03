@@ -122,27 +122,31 @@ fun EndpointsScreen(vm: MainViewModel, back: () -> Unit, modifier: Modifier = Mo
     val accountBusy by vm.accountBusy.collectAsStateWithLifecycle()
     val busy = vm.status.collectAsStateWithLifecycle().value.state.busy || importing.loading || accountBusy
     var custom by rememberSaveable(s.customEndpoints) { mutableStateOf(s.customEndpoints) }
-    var useProxy by rememberSaveable(s.useProxy) { mutableStateOf(s.useProxy) }
+    val useProxy = s.useProxy
+    var cascade by rememberSaveable(s.useProxy, s.cascade) { mutableStateOf(s.cascade) }
+    val cascadeEnabled = useProxy && cascade
     var uri by rememberSaveable(s.proxyUri) { mutableStateOf(s.proxyUri) }
     val endpointValid = remember(custom) { runCatching { EndpointParser.parse(custom) }.isSuccess }
     val issue = remember(uri) { Subscription.explainSource(uri) }
     val subscription = remember(uri) { Subscription.isUrl(uri) }
     val profiles by vm.serverProfiles.collectAsStateWithLifecycle()
     val names = remember(profiles) { ServerPairs.names(profiles) }
-    val dirty = custom != s.customEndpoints || uri != s.proxyUri || useProxy != s.useProxy
+    val dirty = custom != s.customEndpoints || useProxy && (uri != s.proxyUri || cascadeEnabled != s.cascade)
     val unavailable = s.serverSelectionId != null && profiles.none { it.id == s.serverSelectionId }
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             SettingsHeader(L.t("endpoint.title"), back)
-            SwitchRow(L.t("proxy.enable"), useProxy, { useProxy = it }, enabled = !busy)
+            SwitchRow(L.t("proxy.enable"), useProxy, vm::setServerMode, enabled = !busy)
             if (useProxy) {
-                SettingsHint(L.t("proxy.hint"))
+                SwitchRow(L.t("cascade.title"), cascade, { cascade = it }, enabled = !busy)
+                SettingsHint(L.t(if (cascadeEnabled) "cascade.hint" else "proxy.hint"))
                 DarkField(uri, { uri = it.take(16_384) }, L.t("proxy.link"), monospace = true, uriInput = true, modifier = Modifier.heightIn(min = 100.dp))
                 if (issue != null && uri.isNotBlank()) SettingsHint(issue.toString(), error = true)
                 else if (uri.isNotBlank()) SettingsHint(L.t(if (subscription) "proxy.sourceSubscription" else "proxy.sourceLink"))
                 if (importing.loading) SettingsHint(L.t("proxy.subLoading"))
                 importing.error?.let { SettingsHint(it.toString(), error = true) }
-            } else {
+            }
+            if (!useProxy || cascadeEnabled) {
                 SectionTitle(L.t("endpoint.warp"))
                 var warpPlus by remember { mutableStateOf(false) }
                 if (warpPlus) androidx.compose.material3.AlertDialog(
@@ -156,7 +160,7 @@ fun EndpointsScreen(vm: MainViewModel, back: () -> Unit, modifier: Modifier = Mo
                 if (!endpointValid) SettingsHint(L.t("endpoint.invalid"), error = true)
                 if (custom.isNotBlank()) DarkButton(L.t("endpoint.reset"), { custom = "" }, enabled = !busy)
             }
-            if (useProxy) {
+            if (useProxy && !cascadeEnabled) {
                 SectionTitle(L.t("endpoint.warp"))
                 DarkField(custom, {}, "IP:port / [IPv6]:port", monospace = true, enabled = false,
                     modifier = Modifier.heightIn(min = 70.dp, max = 120.dp))
@@ -164,8 +168,9 @@ fun EndpointsScreen(vm: MainViewModel, back: () -> Unit, modifier: Modifier = Mo
             }
             SettingsHint(L.t("endpoint.applies"))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                DarkButton(L.t("btn.save"), { vm.saveSource(uri, custom, useProxy) }, Modifier.weight(1f), primary = true,
-                    enabled = !busy && (dirty || subscription) && (if (useProxy) issue == null else endpointValid))
+                DarkButton(L.t("btn.save"), { vm.saveSource(uri, custom, cascadeEnabled) }, Modifier.weight(1f), primary = true,
+                    enabled = !busy && (dirty || useProxy && subscription) && (!useProxy || issue == null) &&
+                        (useProxy && !cascadeEnabled || endpointValid))
                 if (importing.loading) DarkButton(L.t("btn.cancel"), vm::cancelImport)
                 else if (s.proxyUri.isNotEmpty()) DarkButton(L.t("proxy.delete"), vm::deleteSource, enabled = !busy)
             }
@@ -185,15 +190,17 @@ fun EndpointsScreen(vm: MainViewModel, back: () -> Unit, modifier: Modifier = Mo
         }
         if (s.useProxy) items(profiles, key = { it.id }) { profile ->
             Column {
-                ConnectionChoice(names[profiles.indexOf(profile)], profile.id, s.serverSelectionId, !busy, vm::selectServer)
+                val compatible = !s.cascade || profile.supportsCascade(s.allowPlainServer)
+                ConnectionChoice(names[profiles.indexOf(profile)], profile.id, s.serverSelectionId, !busy && compatible, vm::selectServer)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     ConnectionChip(profile.protocolTitle)
                     ConnectionChip(L.t(if (profile.outerTransport == Transport.MasqueH3) "server.quic" else "server.tcp"))
                     ConnectionChip(L.t("server.security." + profile.security))
                     if (profile.hasEch) ConnectionChip(L.t("server.ech"))
                 }
-                if (!profile.hasTls && !s.allowPlainServer) SettingsHint(L.t("proxy.noHandshake"), error = true)
-                if (!profile.hasTls && s.allowPlainServer) Text(L.t("server.plainOnly"), color = androidx.compose.ui.graphics.Color(0xFFFFC857), fontSize = 13.sp)
+                if (!compatible) SettingsHint(L.t("cascade.unsupported"), error = true)
+                if (!s.cascade && !profile.hasTls && !s.allowPlainServer) SettingsHint(L.t("proxy.noHandshake"), error = true)
+                if (!s.cascade && !profile.hasTls && s.allowPlainServer) Text(L.t("server.plainOnly"), color = androidx.compose.ui.graphics.Color(0xFFFFC857), fontSize = 13.sp)
                 if (profile.obfuscated) SettingsHint(L.t("server.salamander"))
             }
         }

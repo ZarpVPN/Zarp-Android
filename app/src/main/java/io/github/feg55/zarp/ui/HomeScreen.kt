@@ -93,7 +93,13 @@ fun HomeScreen(vm: MainViewModel, guarded: (() -> Unit) -> Unit, modifier: Modif
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text("Zarp", color = Zc.Text, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-            Text(L.t(if (status.strategy?.profile != null || settings?.useProxy == true) "proxy.subtitle" else "main.subtitle"), color = Zc.TextDim, fontSize = 14.sp, textAlign = TextAlign.Center)
+            val cascade = status.strategy?.cascade ?: (settings?.useProxy == true && settings?.cascade == true)
+            val subtitle = when {
+                cascade -> "cascade.hint"
+                status.strategy?.profile != null || settings?.useProxy == true -> "proxy.subtitle"
+                else -> "main.subtitle"
+            }
+            Text(L.t(subtitle), color = Zc.TextDim, fontSize = 14.sp, textAlign = TextAlign.Center)
 
             if (short) {
                 Spacer(Modifier.height(16.dp))

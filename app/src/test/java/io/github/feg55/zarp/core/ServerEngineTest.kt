@@ -26,6 +26,7 @@ class ServerEngineTest {
         val firstPass: Boolean = true, val samplesPass: Boolean = true, val applied: Boolean = true,
         val connect: Int = 40, val ping: Int = 10, val wait: Boolean = false,
         val rawFailure: Boolean = false,
+        val warpWorks: Boolean = true,
     )
     private class Memory(var value: AppSettings) : ZarpStore {
         var saved = emptyMap<String, TestResult>()
@@ -46,6 +47,8 @@ class ServerEngineTest {
         val logs = LogBus()
         val opened = mutableListOf<Pair<String, Boolean>>()
         val probed = mutableListOf<Pair<String, Int>>()
+        val warpAddresses = mutableListOf<String?>()
+        var registrations = 0
         var closed = 0
         var started = 0
         var stopped = 0
@@ -54,6 +57,7 @@ class ServerEngineTest {
         var postVpnWorks = true
         private var nextPort = 10000
         private val ports = mutableMapOf<Int, Pair<String, Dpi>>()
+        private val warpPorts = mutableMapOf<Int, Boolean>()
         private val uses = mutableMapOf<String, Int>()
         val resolverCalls = mutableMapOf<String, Int>()
         val resolver = OperationResolver { host ->
@@ -64,8 +68,11 @@ class ServerEngineTest {
             override fun beginOperation(settings: AppSettings) { resolver.clear() }
             override suspend fun open(strategy: Strategy, endpoint: String?, timeoutMs: Int, persistent: Boolean, onStatus: (Boolean, String) -> Unit): TunnelHandle {
                 opened += strategy.id to persistent
-                assertNull(endpoint)
-                resolver.resolve(strategy.profile!!.host)
+                if (strategy.cascade) warpAddresses += endpoint
+                else {
+                    assertNull(endpoint)
+                    resolver.resolve(strategy.profile!!.host)
+                }
                 val n = uses.getOrDefault(strategy.id, 0)
                 uses[strategy.id] = n + 1
                 val steps = script[strategy.id].orEmpty()
@@ -73,10 +80,14 @@ class ServerEngineTest {
                 if (dpi.rawFailure) throw TunnelException("refused first.example.com test-token test-password")
                 val port = nextPort++
                 ports[port] = strategy.id to dpi
+                val upstream = if (strategy.cascade) WarpUpstream(requireNotNull(endpoint), nextPort++).also {
+                    warpPorts[it.socksPort] = dpi.warpWorks
+                } else null
                 return object : TunnelHandle {
                     override val connectMs = dpi.connect
                     override val socksPort = port
                     override val endpoint = "192.0.2.1:443"
+                    override val warpUpstream = upstream
                     override fun failure() = Msg("server.err.refused")
                     override fun strategyApplied() = dpi.applied
                     override fun close() { closed++ }
@@ -84,7 +95,8 @@ class ServerEngineTest {
             }
         }
         val probe = object : WarpProbe {
-            override suspend fun measure(socksPort: Int, samples: Int): Measurement = error("WARP must not be probed")
+            override suspend fun measure(socksPort: Int, samples: Int): Measurement =
+                if (warpPorts.getValue(socksPort)) Measurement.Ok(10, "on") else Measurement.NoTraffic(null)
             override suspend fun measureProxy(socksPort: Int, samples: Int): Measurement {
                 val (id, dpi) = ports.getValue(socksPort)
                 probed += id to samples
@@ -98,7 +110,10 @@ class ServerEngineTest {
             override suspend fun stop() { stopped++ }
         }, object : WarpAccount {
             override val registered = false
-            override suspend fun ensureRegistered() = error("WARP registration in server mode")
+            override suspend fun ensureRegistered() {
+                check(store.value.cascade) { "WARP registration in server mode" }
+                registrations++
+            }
         }, { foreignVpn }, logs, clock = { 2000 + scope.testScheduler.currentTime }, refreshServers = refresh, capabilities = capabilities,
             lifetime = object : OperationLifetime {
                 override suspend fun start() { lifetimeStarted++ }
@@ -134,6 +149,44 @@ class ServerEngineTest {
         assertTrue(ServerPairs.build(StrategyCatalog.builtIn, listOf(plain)).isEmpty())
         val explicit = ServerPairs.build(StrategyCatalog.builtIn, listOf(plain), allowPlain = true).single()
         assertTrue(explicit.plain && explicit.supported)
+    }
+
+    @Test fun cascadeUsesWarpAddressesAndVerifiesBothHops() = runTest {
+        val id = "cascade@" + pair("warp-q-google6")
+        val first = "192.0.2.10:443"
+        val second = "192.0.2.20:443"
+        val env = Env(this, settings(listOf(firstLink)).copy(cascade = true, customEndpoints = "$first\n$second"),
+            mapOf(id to listOf(Dpi(warpWorks = false), Dpi(), Dpi(warpWorks = false), Dpi())))
+        env.engine.load()
+        assertTrue(env.engine.connect())
+        advanceUntilIdle()
+
+        assertEquals(1, env.registrations)
+        assertEquals(listOf(first, second, first, second, second), env.warpAddresses)
+        assertEquals(1, env.started)
+        assertTrue(env.resolverCalls.isEmpty())
+        assertEquals(EngineState.Connected, env.engine.status.value.state)
+        assertEquals("192.0.2.1:443", env.engine.status.value.endpoint)
+        val confirmed = env.store.saved.getValue(id)
+        assertTrue(confirmed.confirmed)
+        assertEquals(second, confirmed.warpEndpoint)
+        assertEquals("192.0.2.1:443", confirmed.endpoint)
+    }
+
+    @Test fun cascadeSupportsQuicAndXhttpAndRequiresOptInForUnencryptedProfiles() {
+        val links = listOf(
+            "hy2://test-password@quic.example.com:443",
+            firstLink.replace("?security=tls", "?security=tls&type=xhttp&alpn=h3"),
+            firstLink.replace("?security=tls", "?security=reality&type=xhttp&pbk=" + "a".repeat(43)),
+            firstLink.replace("?security=tls", "?security=none&type=xhttp"),
+        )
+        val profiles = links.map(ProxyProfile::parse)
+        val s = settings(links).copy(cascade = true)
+        val supported = StrategyCatalog.forSettings(s)
+        assertEquals(profiles.take(3).map { it.id }.toSet(), supported.mapNotNull { it.profile?.id }.toSet())
+        assertTrue(supported.any { it.transport == Transport.MasqueH2 && it.profile?.outerTransport == Transport.MasqueH3 })
+        assertEquals(profiles.map { it.id }.toSet(),
+            StrategyCatalog.forSettings(s.copy(allowPlainServer = true)).mapNotNull { it.profile?.id }.toSet())
     }
 
     @Test fun firstFailureSkipsMeasurementsAndQuickCountsConfirmedPairs() = runTest {

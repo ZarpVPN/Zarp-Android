@@ -22,6 +22,7 @@ data class TestResult(
     val unsupported: Boolean = false,
     val endpoint: String? = null,
     val timestamp: Long = 0,
+    val warpEndpoint: String? = null,
 ) {
     /** Lower is better. Ping weighs more: it affects all traffic, connecting happens once. */
     val score: Int get() = if (ok) connectMs + pingMs * 4 else Int.MAX_VALUE
@@ -64,6 +65,7 @@ data class TestResult(
             pingMs = (first.pingMs + second.pingMs) / 2,
             endpoint = second.endpoint,
             timestamp = second.timestamp,
+            warpEndpoint = second.warpEndpoint,
         )
     }
 }

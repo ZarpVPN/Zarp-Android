@@ -49,9 +49,12 @@ data class Strategy(
     /** Explicitly enabled by the owner/user. Never disguises itself as DPI bypass. */
     val plain: Boolean = false,
     val deviceIssue: Msg? = null,
+    val warpStrategy: Strategy? = null,
 ) {
     val name: String get() = nameKey?.let { L.t(it) } ?: title
     val isWarp: Boolean get() = profile == null && transport.isWarp
+    val cascade: Boolean get() = warpStrategy != null
+    val usesWarp: Boolean get() = isWarp || cascade
     val protocolTitle: String get() = profile?.protocolTitle ?: transport.title
     val logName: String get() = if (profile == null) name else
         title.substringBefore(" + ") .let { if (plain) "plain" else it } + " + " + profile.protocolTitle + " [" + profile.id.removePrefix("proxy-").take(8) + "]"
@@ -63,7 +66,7 @@ data class Strategy(
 
     val supported: Boolean get() = unsupported == null
     val unsupported: Msg? get() = deviceIssue ?: plan.unsupported
-        ?: if (profile != null && !plain && (!usesDesync || (transport == Transport.MasqueH2 && !profile.hasTls))) Msg("proxy.noHandshake") else null
+        ?: if (profile != null && !cascade && !plain && (!usesDesync || (transport == Transport.MasqueH2 && !profile.hasTls))) Msg("proxy.noHandshake") else null
 
     override fun toString(): String = name
 }

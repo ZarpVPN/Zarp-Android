@@ -85,7 +85,7 @@ func startXrayBridge(sess *serverSession, outboundJSON string) (*xrayBridge, err
 	if err != nil {
 		return nil, xrayConfigError(err)
 	}
-	inst, err := xcore.New(cfg)
+	inst, err := xcore.NewWithContext(withSession(context.Background(), sess), cfg)
 	if err != nil {
 		return nil, xrayConfigError(err)
 	}
@@ -119,6 +119,9 @@ func (b *xrayBridge) close() {
 		return
 	}
 	b.once.Do(func() {
+		if b.sess.cancelWarp != nil {
+			b.sess.cancelWarp()
+		}
 		if b.inst != nil {
 			_ = b.inst.Close()
 		}
@@ -244,6 +247,11 @@ func (m *xrayMux) find(host string, port int) (owner *serverSession, own bool) {
 	if len(m.sessions) == 1 {
 		return m.sessions[0], false
 	}
+	for _, s := range m.sessions {
+		if s.warp != nil {
+			return s, false
+		}
+	}
 	return nil, false
 }
 
@@ -251,9 +259,18 @@ func (m *xrayMux) find(host string, port int) (owner *serverSession, own bool) {
 func (m *xrayMux) Dial(ctx context.Context, _ xnet.Address, dest xnet.Destination, _ *internet.SocketConfig) (xnet.Conn, error) {
 	host := dest.Address.String()
 	port := int(dest.Port)
-	s, own := m.find(host, port)
+	s := sessionFrom(ctx)
+	var own bool
+	if s != nil {
+		own = s.matches(host, port)
+	} else {
+		s, own = m.find(host, port)
+	}
 	if !own {
 		return m.foreign(ctx, s, dest)
+	}
+	if s.warp != nil {
+		return s.dialXrayViaWarp(ctx, dest)
 	}
 	switch dest.Network {
 	case xnet.Network_TCP:
@@ -276,6 +293,9 @@ func (m *xrayMux) Dial(ctx context.Context, _ xnet.Address, dest xnet.Destinatio
 
 // foreign dials an address that is not the server of any running session.
 func (m *xrayMux) foreign(ctx context.Context, s *serverSession, dest xnet.Destination) (xnet.Conn, error) {
+	if s != nil && s.warp != nil {
+		return nil, s.fail(errors.New("Xray cascade only dials its own server"))
+	}
 	address := dest.NetAddr()
 	if dest.Network == xnet.Network_UDP {
 		to, err := net.ResolveUDPAddr("udp", address)

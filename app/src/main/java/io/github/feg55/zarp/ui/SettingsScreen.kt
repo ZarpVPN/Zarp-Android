@@ -29,6 +29,7 @@ import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.feg55.zarp.BuildConfig
@@ -58,11 +59,12 @@ fun SettingsScreen(vm: MainViewModel, modifier: Modifier = Modifier, registerWar
         NumberSlider(L.t("opt.stopAfter").replace('\n', ' '), s.stopAfterWorking, 1..10) { v ->
             vm.updateSettings { it.copy(stopAfterWorking = v) }
         }
-        SwitchRow(L.t("opt.isolate"), s.isolateTests, { v -> vm.updateSettings { it.copy(isolateTests = v) } }, enabled = !s.useProxy)
-        if (s.useProxy) SettingsHint(L.t("server.warpOnly"))
-        SwitchRow(L.t("server.allowPlain"), s.allowPlainServer, { v -> vm.updateSettings { it.copy(allowPlainServer = v) } }, enabled = !busy && s.useProxy)
-        if (s.useProxy) SettingsHint(L.t("server.plainHint"))
-        if (s.allowPlainServer && s.useProxy) Text(L.t("server.plainOnly"), color = androidx.compose.ui.graphics.Color(0xFFFFC857), fontSize = 13.sp)
+        SwitchRow(L.t("opt.isolate"), s.isolateTests, { v -> vm.updateSettings { it.copy(isolateTests = v) } }, enabled = s.usesWarp)
+        if (!s.usesWarp) SettingsHint(L.t("server.warpOnly"))
+        SwitchRow(L.t(if (s.cascade) "cascade.allowPlain" else "server.allowPlain"),
+            s.allowPlainServer, { v -> vm.updateSettings { it.copy(allowPlainServer = v) } }, enabled = !busy && s.useProxy)
+        if (s.useProxy && !s.cascade) SettingsHint(L.t("server.plainHint"))
+        if (s.allowPlainServer && s.useProxy && !s.cascade) Text(L.t("server.plainOnly"), color = androidx.compose.ui.graphics.Color(0xFFFFC857), fontSize = 13.sp)
 
         SectionTitle(L.t("settings.connection"))
         DarkButton(L.t("apps.title"), { page = "apps" }, Modifier.fillMaxWidth())
@@ -116,6 +118,7 @@ fun DarkField(
     uriInput: Boolean = false,
     enabled: Boolean = true,
     technical: Boolean = monospace || uriInput,
+    topPadding: Dp = 6.dp,
 ) {
     OutlinedTextField(
         value = value,
@@ -131,7 +134,7 @@ fun DarkField(
         textStyle = TextStyle(fontFamily = if (monospace) FontFamily.Monospace else FontFamily.Default,
             fontSize = if (monospace) 12.sp else 15.sp,
             textDirection = if (technical) TextDirection.Ltr else TextDirection.Content),
-        modifier = modifier.fillMaxWidth().padding(top = 6.dp),
+        modifier = modifier.fillMaxWidth().padding(top = topPadding),
         colors = OutlinedTextFieldDefaults.colors(
             focusedBorderColor = Zc.Accent,
             unfocusedBorderColor = Zc.Border,

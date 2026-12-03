@@ -74,7 +74,13 @@ class ZarpEngine(
     private var accountJob: Job? = null
     private var preserveWarpFailures = false
     private val generation = AtomicLong()
-    private data class Recovery(val strategy: Strategy, val generation: Long, val attempts: Int = 0, val retryAt: Long = 0)
+    private data class Recovery(
+        val strategy: Strategy,
+        val generation: Long,
+        val failedEndpoint: String,
+        val attempts: Int = 0,
+        val retryAt: Long = 0,
+    )
     @Volatile private var recovery: Recovery? = null
     private var probeFailures = 0
     @Volatile private var activeToken: Any? = null
@@ -105,8 +111,7 @@ class ZarpEngine(
     }
 
     private fun reloadStrategies() {
-        val catalog = StrategyCatalog.load(settings.customStrategies) { log.write(L.t("log.customSkippedApp", it)) }
-        _strategies.value = (if (settings.useProxy) ServerPairs.build(catalog, ServerPairs.profiles(settings), settings.allowPlainServer) else catalog)
+        _strategies.value = StrategyCatalog.forSettings(settings) { log.write(L.t("log.customSkippedApp", it)) }
             .map(::withCapabilities)
     }
 
@@ -234,7 +239,7 @@ class ZarpEngine(
                 // is offline; a scan at that point would only discard good results.
                 if (!network.internetAvailable()) probeFailures = 0
                 else if (++probeFailures >= 2) {
-                    pending = Recovery(strategy, observedGeneration)
+                    pending = Recovery(strategy, observedGeneration, tunnel.warpUpstream?.endpoint ?: tunnel.endpoint)
                     recovery = pending
                 }
             }
@@ -242,7 +247,7 @@ class ZarpEngine(
         pending?.let(::recoverConnection)
     }
 
-    /** Recovery never scans or invalidates saved results. Three bounded attempts, then wait for the user. */
+    /** Recovery keeps the strategy and gives each custom address at least one bounded attempt. */
     private fun recoverConnection(pending: Recovery) = launchOp(expectedGeneration = pending.generation) {
         if (recovery !== pending) return@launchOp
         val strategy = candidates().firstOrNull { it.id == pending.strategy.id }
@@ -252,10 +257,12 @@ class ZarpEngine(
             set(EngineState.Error, Msg(if (strategy == null) "detail.connectFailed" else "server.otherVpn"))
             return@launchOp
         }
+        val addresses = connectionEndpoints(strategy, pending.failedEndpoint)
+        val endpoint = addresses[pending.attempts % addresses.size]
         val attempt = pending.attempts + 1
         val connected = try {
             tunnels.beginOperation(settings)
-            withTimeoutOrNull(15_000) { apply(strategy) } == true
+            withTimeoutOrNull(15_000) { apply(strategy, listOf(endpoint)) } == true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -268,7 +275,9 @@ class ZarpEngine(
             probeFailures = 0
         } else {
             stopAll()
-            recovery = if (attempt < 3) pending.copy(attempts = attempt, retryAt = clock() + attempt * 1000L) else null
+            recovery = if (attempt < maxOf(3, addresses.size)) {
+                pending.copy(attempts = attempt, retryAt = clock() + minOf(attempt, 2) * 1000L)
+            } else null
             set(if (recovery == null) EngineState.Error else EngineState.Connecting,
                 Msg(if (recovery == null) "detail.connectFailed" else "detail.reconnecting"))
         }
@@ -423,14 +432,19 @@ class ZarpEngine(
             }
             val chosen = profiles.filter { settings.serverSelectionId == null || it.id == settings.serverSelectionId }
             if (candidates().none { it.supported }) {
-                throw ZarpException(if (chosen.isNotEmpty() && chosen.all { !it.hasTls }) Msg("proxy.noHandshake") else Msg("server.noStrategy"))
+                throw ZarpException(when {
+                    settings.cascade && chosen.isNotEmpty() && chosen.none { it.supportsCascade(settings.allowPlainServer) } ->
+                        Msg("cascade.unsupported")
+                    !settings.cascade && chosen.isNotEmpty() && chosen.all { !it.hasTls } -> Msg("proxy.noHandshake")
+                    else -> Msg("server.noStrategy")
+                })
             }
-            tunnels.beginOperation(settings)
-            return
         }
         tunnels.beginOperation(settings)
-        EndpointParser.parse(settings.customEndpoints)
-        ensureWarpRegistered(viaVpn = network.foreignVpnActive())
+        if (settings.usesWarp) {
+            EndpointParser.parse(settings.customEndpoints)
+            ensureWarpRegistered(viaVpn = network.foreignVpnActive())
+        }
     }
 
     private suspend fun ensureWarpRegistered(viaVpn: Boolean) {
@@ -454,19 +468,29 @@ class ZarpEngine(
         }
     }
 
-    /**
-     * Test one strategy: new tunnel on its own WARP endpoint, then cdn-cgi/trace through it.
-     * Each test uses a different endpoint so it cannot inherit DPI state from the previous connection.
-     */
-    internal suspend fun test(s: Strategy): TestResult {
+    /** Verify a strategy on a fresh tunnel, trying other custom WARP addresses on failure. */
+    internal suspend fun test(s: Strategy, previousEndpoint: String? = null): TestResult {
         val now = clock()
         s.unsupported?.let { return TestResult.unsupported(s.id, it, now) }
-        val custom = if (s.isWarp) EndpointParser.parse(settings.customEndpoints) else emptyList()
+        val custom = if (s.usesWarp) EndpointParser.parse(settings.customEndpoints) else emptyList()
         val endpoint = when {
-            !s.isWarp -> null
+            !s.usesWarp -> null
             settings.isolateTests -> endpoints.next(s.transport, custom)
             else -> custom.firstOrNull()
         }
+        if (custom.isEmpty()) return testEndpoint(s, endpoint, now)
+
+        val addresses = orderEndpoints(custom, endpoint, previousEndpoint.takeIf { settings.isolateTests })
+        var result = testEndpoint(s, addresses.first(), now)
+        for (next in addresses.drop(1)) {
+            if (result.ok) break
+            coroutineContext.ensureActive()
+            result = testEndpoint(s, next, now)
+        }
+        return result
+    }
+
+    private suspend fun testEndpoint(s: Strategy, endpoint: String?, now: Long): TestResult {
         val tunnel = try {
             tunnels.open(s, endpoint, settings.testTimeoutSec * 1000, persistent = false)
         } catch (e: CancellationException) {
@@ -480,6 +504,7 @@ class ZarpEngine(
                 else TestResult.failedRaw(s.id, e.message ?: e.javaClass.simpleName, now, endpoint)
         }
         try {
+            verifyCascadeWarp(s, tunnel)
             var first: Measurement.Ok? = null
             if (!s.isWarp) {
                 val initial = probe.probeProxy(tunnel.socksPort)
@@ -490,7 +515,7 @@ class ZarpEngine(
                 is Measurement.Ok -> if (!tunnel.strategyApplied()) TestResult.failed(s.id, Msg("proxy.noHandshake"), now, tunnel.endpoint)
                 else TestResult(
                     strategyId = s.id, ok = true, connectMs = first?.firstResponseMs ?: m.firstResponseMs ?: tunnel.connectMs,
-                    pingMs = m.pingMs, endpoint = tunnel.endpoint, timestamp = now,
+                    pingMs = m.pingMs, endpoint = tunnel.endpoint, timestamp = now, warpEndpoint = tunnel.warpUpstream?.endpoint,
                 )
                 is Measurement.NotWarp -> TestResult.failed(s.id, Msg("err.notWarp", m.warp ?: "?"), now, tunnel.endpoint)
                 is Measurement.NoTraffic -> if (s.isWarp) TestResult.failed(s.id, Msg("err.noTraffic"), now, tunnel.endpoint).copy(error = m.lastError)
@@ -540,7 +565,7 @@ class ZarpEngine(
             }
             saveResults()
 
-            // ---- phase 2: independent re-check of every candidate (another endpoint, fresh tunnel).
+            // ---- phase 2: independent re-check of every candidate on a fresh tunnel.
             // Weeds out strategies that "passed" only thanks to the previous successful connection.
             if (candidates.isNotEmpty()) {
                 log.write(L.t("log.recheck", candidates.size))
@@ -549,7 +574,7 @@ class ZarpEngine(
                     val (s, r1) = pair
                     coroutineContext.ensureActive()
                     set(EngineState.Searching, Msg("detail.rechecking", k + 1, candidates.size, s.name), strategy = s)
-                    val r2 = test(s)
+                    val r2 = test(s, r1.warpEndpoint ?: r1.endpoint)
                     setProgress(k + 1, candidates.size)
                     if (r2.ok) {
                         val merged = TestResult.confirmed(r1, r2)
@@ -598,7 +623,7 @@ class ZarpEngine(
             var result = first
             if (first.ok) {
                 set(EngineState.Searching, Msg(if (s.isWarp) "detail.rechecking" else "detail.confirmingPair", index + 1, list.size, s.name), strategy = s)
-                val second = test(s)
+                val second = test(s, first.warpEndpoint ?: first.endpoint)
                 result = if (second.ok) TestResult.confirmed(first, second) else second.copy(rechecked = true)
             }
             putResult(result)
@@ -655,8 +680,28 @@ class ZarpEngine(
         saveResults()
     }
 
+    private fun orderEndpoints(custom: List<String>, preferred: String?, last: String?): List<String> {
+        val preferredKey = preferred?.let(EndpointParser::addressKey)
+        val lastKey = last?.let(EndpointParser::addressKey)
+        return custom.map { it to EndpointParser.addressKey(it) }.distinctBy { it.second }
+            .sortedBy { (_, key) ->
+                when (key) {
+                    lastKey -> 1
+                    preferredKey -> -1
+                    else -> 0
+                }
+            }.map { it.first }
+    }
+
+    private fun connectionEndpoints(s: Strategy, failedEndpoint: String? = null): List<String?> {
+        val custom = if (s.usesWarp) EndpointParser.parse(settings.customEndpoints) else emptyList()
+        if (custom.isEmpty()) return listOf(null)
+        val previous = _results.value[s.id]
+        return orderEndpoints(custom, previous?.warpEndpoint ?: previous?.endpoint, failedEndpoint)
+    }
+
     /** Connect with the given strategy: persistent tunnel, WARP check, then the VPN. */
-    private suspend fun apply(s: Strategy): Boolean {
+    private suspend fun apply(s: Strategy, addresses: List<String?> = connectionEndpoints(s)): Boolean {
         set(EngineState.Connecting, Msg("detail.connectingTo", s.name), strategy = s)
         log.write(L.t("log.connectingWith", s.logName))
         stopAll()
@@ -666,24 +711,38 @@ class ZarpEngine(
             return false
         }
 
+        var failure = Msg("detail.connectFailed")
+        for (endpoint in addresses) {
+            coroutineContext.ensureActive()
+            failure = applyEndpoint(s, endpoint) ?: return true
+        }
+        set(EngineState.Error, failure)
+        return false
+    }
+
+    private suspend fun applyEndpoint(s: Strategy, endpoint: String?): Msg? {
         val timeoutMs = maxOf(30, settings.testTimeoutSec * 2) * 1000
         val token = Any()
-        val custom = if (s.isWarp) EndpointParser.parse(settings.customEndpoints) else emptyList()
-        val endpoint = if (s.isWarp) _results.value[s.id]?.endpoint?.takeIf { it in custom } ?: custom.firstOrNull() else null
         val tunnel = try {
-            tunnels.open(s, endpoint, timeoutMs, persistent = true, onStatus = { connected, message -> onTunnelStatus(token, connected, message) })
+            tunnels.open(s, endpoint, timeoutMs, persistent = true, onStatus = { connected, message ->
+                if (!s.cascade || !connected) onTunnelStatus(token, connected, message)
+            })
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             val msg = if (s.isWarp) Msg("detail.connectFailed") else (e as? ZarpException)?.msg ?: ServerErrors.describe("", e.message.orEmpty())
             log.write(if (s.isWarp) L.t("log.warpNotConnectedReason", e.message.orEmpty()) else msg.toString())
-            set(EngineState.Error, msg)
-            return false
+            return msg
         }
         val m = try {
+            verifyCascadeWarp(s, tunnel)
             measure(s, tunnel.socksPort, 1)
         } catch (e: Throwable) {
             tunnel.close()
+            if (s.cascade && e is ZarpException) {
+                log.write(e.msg.toString())
+                return e.msg
+            }
             throw e
         }
         if (m !is Measurement.Ok || !tunnel.strategyApplied()) {
@@ -700,8 +759,7 @@ class ZarpEngine(
             if (s.isWarp && m is Measurement.NoTraffic && !m.lastError.isNullOrBlank()) {
                 log.write(L.t("log.warpNotConnectedReason", m.lastError))
             }
-            set(EngineState.Error, failure)
-            return false
+            return failure
         }
         try {
             vpn.start(tunnel.socksPort, s.name)
@@ -727,11 +785,19 @@ class ZarpEngine(
             EngineState.Connected, Msg("detail.strategy", s.name), strategy = s,
             connectMs = connectMs, pingMs = m.pingMs, endpoint = tunnel.endpoint,
         )
-        return true
+        return null
     }
 
     private suspend fun measure(strategy: Strategy, port: Int, samples: Int): Measurement =
         if (strategy.isWarp) probe.measure(port, samples) else probe.measureProxy(port, samples)
+
+    private suspend fun verifyCascadeWarp(strategy: Strategy, tunnel: TunnelHandle) {
+        if (!strategy.cascade) return
+        val upstream = tunnel.warpUpstream
+        if (upstream == null || probe.measure(upstream.socksPort, 0) !is Measurement.Ok) {
+            throw ZarpException(Msg("cascade.warpFailed"))
+        }
+    }
 
     private fun onTunnelStatus(token: Any, connected: Boolean, message: String) {
         if (active == null || activeToken !== token) return

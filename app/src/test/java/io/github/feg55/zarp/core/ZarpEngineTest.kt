@@ -197,6 +197,44 @@ class ZarpEngineTest {
         assertEquals(EngineState.Connected, env.engine.status.value.state)
     }
 
+    @Test fun `manual connection falls back after a dial failure and a failed traffic check`() = runTest {
+        val strategy = StrategyCatalog.builtIn.single { it.id == "direct" }
+        val first = "192.0.2.1:443"
+        val verified = "[2001:0DB8:0:0:0:0:0:2]:443"
+        val last = "192.0.2.3:443"
+        val env = Env(this,
+            mapOf(strategy.id to listOf(Outcome.Timeout, Outcome.Works(100, 10, warp = "off"), Outcome.Works(100, 10))),
+            AppSettings(customEndpoints = "$first\n$verified\n$last"))
+        env.store.saved = mapOf(strategy.id to TestResult(strategy.id, ok = true, confirmed = true, endpoint = "[2001:db8::2]:443"))
+        env.engine.load()
+        env.engine.useStrategy(strategy)
+        advanceUntilIdle()
+
+        assertEquals(listOf(verified, first, last), env.opened.map { it.endpoint })
+        assertTrue(env.opened.all { it.persistent && it.strategyId == strategy.id })
+        assertEquals(1, env.closed)
+        assertEquals(1, env.vpnStarts.size)
+        assertEquals(last, env.engine.status.value.endpoint)
+        assertEquals(EngineState.Connected, env.engine.status.value.state)
+    }
+
+    @Test fun `the first connection can confirm a strategy with only one reachable custom address`() = runTest {
+        val strategy = StrategyCatalog.builtIn.first()
+        val unavailable = "192.0.2.1:443"
+        val available = "192.0.2.2:443"
+        val working = Outcome.Works(100, 10)
+        val env = Env(this, mapOf(strategy.id to listOf(Outcome.Timeout, working, Outcome.Timeout, working)),
+            AppSettings(customEndpoints = "$unavailable\n$available"))
+        env.engine.load()
+        env.engine.connect()
+        advanceUntilIdle()
+
+        assertEquals(listOf(unavailable, available, unavailable, available, available), env.opened.map { it.endpoint })
+        assertEquals(listOf(false, false, false, false, true), env.opened.map { it.persistent })
+        assertTrue(env.store.saved.getValue(strategy.id).confirmed)
+        assertEquals(EngineState.Connected, env.engine.status.value.state)
+    }
+
     @Test
     fun `empty per-app selection refuses connection before opening any tunnel`() = runTest {
         val env = Env(this, emptyMap(), AppSettings(perAppProxy = true))
@@ -643,6 +681,37 @@ class ZarpEngineTest {
         assertEquals("direct", env.store.selected)
         assertNull(env.engine.activePair.value)
         assertEquals(EngineState.Error, env.engine.status.value.state)
+    }
+
+    @Test fun `background recovery gives all custom alternatives a turn before retrying the failed address`() = runTest {
+        val strategy = StrategyCatalog.builtIn.single { it.id == "direct" }
+        val addresses = listOf("192.0.2.1:443", "192.0.2.2:443", "192.0.2.3:443", "192.0.2.4:443", "192.0.2.5:443")
+        val good = TestResult(strategy.id, ok = true, confirmed = true, endpoint = addresses.first())
+        val working = Outcome.Works(100, 10)
+        val env = Env(this, mapOf(strategy.id to listOf(working, Outcome.Timeout, Outcome.Timeout, Outcome.Timeout, working)),
+            AppSettings(customEndpoints = addresses.joinToString("\n")))
+        env.store.selected = strategy.id
+        env.store.saved = mapOf(strategy.id to good)
+        env.engine.load()
+        env.engine.connect()
+        advanceUntilIdle()
+
+        env.trafficHealthy = false
+        repeat(2) { env.engine.observeConnection() }
+        env.trafficHealthy = true
+        advanceUntilIdle()
+        repeat(3) {
+            env.now += 10_000
+            env.engine.observeConnection()
+            advanceUntilIdle()
+        }
+
+        assertEquals(addresses, env.opened.map { it.endpoint })
+        assertTrue(env.opened.all { it.persistent && it.strategyId == strategy.id })
+        assertEquals(mapOf(strategy.id to good), env.store.saved)
+        assertEquals(2, env.vpnStarts.size)
+        assertEquals(addresses.last(), env.engine.status.value.endpoint)
+        assertEquals(EngineState.Connected, env.engine.status.value.state)
     }
 
     @Test fun `a stalled recovery attempt times out and queued retry can be cancelled`() = runTest {

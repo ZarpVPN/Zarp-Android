@@ -22,16 +22,23 @@ class ServerRepository(
     private val state = MutableStateFlow(ServerImportState())
     val importState = state.asStateFlow()
 
-    suspend fun save(source: String, endpoints: String, useProxy: Boolean): Boolean = mutex.withLock {
+    suspend fun setServerMode(enabled: Boolean) = mutex.withLock {
+        update { it.copy(useProxy = enabled, cascade = enabled && it.cascade) }
+        state.value = ServerImportState()
+    }
+
+    suspend fun save(source: String, endpoints: String, cascade: Boolean = false): Boolean = mutex.withLock {
         state.value = ServerImportState(loading = true)
         try {
-            val value = source.trim()
+            val saved = read()
+            val useProxy = saved.useProxy
+            val value = if (useProxy) source.trim() else saved.proxyUri
             if (useProxy) Subscription.explainSource(value)?.let { throw ZarpException(it) }
-            if (!useProxy) EndpointParser.parse(endpoints)
+            if (!useProxy || cascade) EndpointParser.parse(endpoints)
             val snapshot = if (useProxy && Subscription.isUrl(value)) fetch(value) else null
             update { previous ->
                 previous.copy(
-                    proxyUri = value, customEndpoints = endpoints.trim(), useProxy = useProxy,
+                    proxyUri = value, customEndpoints = endpoints.trim(), cascade = useProxy && cascade,
                     subscription = if (snapshot != null) snapshot else if (previous.proxyUri == value) previous.subscription else null,
                     serverSelectionId = if (previous.proxyUri == value) previous.serverSelectionId else null,
                 )
@@ -75,7 +82,7 @@ class ServerRepository(
     }
 
     suspend fun delete() = mutex.withLock {
-        update { it.copy(proxyUri = "", subscription = null, serverSelectionId = null, useProxy = false) }
+        update { it.copy(proxyUri = "", subscription = null, serverSelectionId = null, useProxy = false, cascade = false) }
         state.value = ServerImportState()
     }
 }

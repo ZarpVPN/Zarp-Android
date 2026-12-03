@@ -51,6 +51,7 @@ class DataStoreZarpStore(context: Context) : ZarpStore {
         val endpoints = stringPreferencesKey("custom_endpoints")
         val country = stringPreferencesKey("strategy_country")
         val useProxy = booleanPreferencesKey("use_proxy")
+        val cascade = booleanPreferencesKey("cascade")
         val proxyUri = stringPreferencesKey("proxy_uri")
         val routing = stringPreferencesKey("routing_json")
         val schema = intPreferencesKey("server_schema")
@@ -79,6 +80,7 @@ class DataStoreZarpStore(context: Context) : ZarpStore {
             customEndpoints = p[Keys.endpoints].orEmpty(),
             strategyCountry = p[Keys.country] ?: "all",
             useProxy = p[Keys.useProxy] ?: false,
+            cascade = p[Keys.cascade] ?: false,
             proxyUri = p[Keys.proxyUri].orEmpty(),
             subscription = p[Keys.subscription]?.let(SubscriptionSnapshot::decode),
             serverSelectionId = p[Keys.server],
@@ -121,13 +123,15 @@ class DataStoreZarpStore(context: Context) : ZarpStore {
             p[Keys.endpoints] = s.customEndpoints
             p[Keys.country] = s.strategyCountry
             p[Keys.useProxy] = s.useProxy
+            p[Keys.cascade] = s.cascade
             p[Keys.proxyUri] = s.proxyUri
             if (s.subscription == null) p.remove(Keys.subscription)
             else p[Keys.subscription] = SubscriptionSnapshot.encode(s.subscription)
             if (s.serverSelectionId == null) p.remove(Keys.server) else p[Keys.server] = s.serverSelectionId
             p[Keys.plain] = s.allowPlainServer
             p[Keys.routing] = RoutingSettings.encode(s.routing)
-            if (previous.customEndpoints != s.customEndpoints || previous.proxyUri != s.proxyUri || previous.useProxy != s.useProxy) {
+            if (previous.customEndpoints != s.customEndpoints || previous.proxyUri != s.proxyUri ||
+                previous.useProxy != s.useProxy || previous.cascade != s.cascade) {
                 resultsReset = true
                 p.remove(Keys.results)
                 p.remove(Keys.selected)

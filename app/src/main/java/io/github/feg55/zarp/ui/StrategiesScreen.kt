@@ -4,12 +4,16 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -17,6 +21,7 @@ import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.ButtonDefaults
 import io.github.feg55.zarp.core.StrategyFilter
@@ -42,8 +47,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -53,6 +61,10 @@ import io.github.feg55.zarp.core.TestResult
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
+
+private val countryFilterPadding = 12.dp
+private val countryFilterLabelSpacing = 8.dp
+private val countryFilterIconSize = 24.dp
 
 @Composable
 fun StrategiesScreen(vm: MainViewModel, guarded: (() -> Unit) -> Unit, modifier: Modifier = Modifier) {
@@ -79,22 +91,44 @@ fun StrategiesScreen(vm: MainViewModel, guarded: (() -> Unit) -> Unit, modifier:
         if (details?.id !in strategies.map { it.id }) details = null
     }
 
+    val listSpacing = 8.dp
     Box(modifier.fillMaxSize()) {
         LazyColumn(
             contentPadding = PaddingValues(12.dp, 12.dp, 12.dp, 96.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(listSpacing),
         ) {
             item {
-                DarkButton(L.t("endpoint.title"), { endpointsOpen = true }, Modifier.fillMaxWidth())
-            }
-            item {
-                CountryFilter(settings?.strategyCountry ?: "all", enabled = !busy) { country ->
-                    checked = emptySet()
-                    details = null
-                    vm.updateSettings { it.copy(strategyCountry = StrategyFilter.toggle(it.strategyCountry, country)) }
+                Column(Modifier.fillMaxWidth().padding(bottom = 20.dp - listSpacing)) {
+                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        val buttonSpacing = 8.dp
+                        val expandedWidth = (maxWidth - buttonSpacing).coerceAtLeast(0.dp) * 0.4f
+                        val textMeasurer = rememberTextMeasurer()
+                        val labelStyle = MaterialTheme.typography.labelLarge
+                        val widestCountry = with(LocalDensity.current) {
+                            StrategyFilter.countries.filterNot { it == "all" }.maxOf { country ->
+                                textMeasurer.measure(L.t("country.$country"), style = labelStyle, maxLines = 1).size.width
+                            }.toDp()
+                        }
+                        val contentWidth = widestCountry + countryFilterPadding * 2 + countryFilterIconSize
+                        // Keep half the previous gap between the longest country label and the icon.
+                        val filterWidth = maxOf((expandedWidth + contentWidth) / 2, contentWidth + countryFilterLabelSpacing)
+                            .coerceAtMost(expandedWidth)
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(buttonSpacing),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            DarkButton(L.t("endpoint.title"), { endpointsOpen = true }, Modifier.weight(1f))
+                            CountryFilter(settings?.strategyCountry ?: "all", !busy, Modifier.width(filterWidth)) { country ->
+                                checked = emptySet()
+                                details = null
+                                vm.updateSettings { it.copy(strategyCountry = StrategyFilter.toggle(it.strategyCountry, country)) }
+                            }
+                        }
+                    }
+                    DarkField(query, { query = it.take(128) }, L.t("server.searchPairs"), singleLine = true, topPadding = 0.dp)
                 }
             }
-            item { DarkField(query, { query = it.take(128) }, L.t("server.searchPairs"), singleLine = true) }
             if (active?.profile != null) item { SettingsHint(L.t("server.activePair", active!!.name)) }
             if (visible.isEmpty()) item { Text(L.t("filter.empty"), color = Zc.TextDim) }
             items(visible, key = { it.id }) { s ->
@@ -128,33 +162,33 @@ fun StrategiesScreen(vm: MainViewModel, guarded: (() -> Unit) -> Unit, modifier:
 }
 
 @Composable
-private fun CountryFilter(selected: String, enabled: Boolean, onChange: (String) -> Unit) {
+private fun CountryFilter(selected: String, enabled: Boolean, modifier: Modifier, onChange: (String) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     val countries = StrategyFilter.selected(selected)
     val label = if (countries.isEmpty()) L.t("country.all")
         else StrategyFilter.countries.filter { it in countries }.joinToString(", ") { L.t("country.$it") }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-        Box {
-            OutlinedButton(
-                onClick = { expanded = true }, enabled = enabled,
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = Zc.Text),
-                border = BorderStroke(1.dp, if (countries.isEmpty()) Zc.Border else Zc.Accent),
-                shape = RoundedCornerShape(10.dp),
-            ) {
-                Text(label, modifier = Modifier.padding(end = 10.dp))
-                Icon(Icons.Default.FilterList, contentDescription = L.t("filter.title"))
-            }
-            DropdownMenu(expanded = expanded && enabled, onDismissRequest = { expanded = false }, containerColor = Zc.Panel) {
-                StrategyFilter.countries.forEach { country ->
-                    DropdownMenuItem(
-                        text = { Text(L.t("country.$country"), color = Zc.Text) },
-                        leadingIcon = {
-                            Checkbox(checked = if (country == "all") countries.isEmpty() else country in countries,
-                                onCheckedChange = { onChange(country) })
-                        },
-                        onClick = { onChange(country) },
-                    )
-                }
+    Box(modifier) {
+        OutlinedButton(
+            onClick = { expanded = true }, enabled = enabled,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = Zc.Text),
+            border = BorderStroke(1.dp, if (countries.isEmpty()) Zc.Border else Zc.Accent),
+            shape = RoundedCornerShape(8.dp),
+            contentPadding = PaddingValues(horizontal = countryFilterPadding, vertical = 8.dp),
+        ) {
+            Text(label, modifier = Modifier.weight(1f).padding(end = countryFilterLabelSpacing), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Icon(Icons.Default.FilterList, contentDescription = L.t("filter.title"), modifier = Modifier.size(countryFilterIconSize))
+        }
+        DropdownMenu(expanded = expanded && enabled, onDismissRequest = { expanded = false }, containerColor = Zc.Panel) {
+            StrategyFilter.countries.forEach { country ->
+                DropdownMenuItem(
+                    text = { Text(L.t("country.$country"), color = Zc.Text) },
+                    leadingIcon = {
+                        Checkbox(checked = if (country == "all") countries.isEmpty() else country in countries,
+                            onCheckedChange = { onChange(country) })
+                    },
+                    onClick = { onChange(country) },
+                )
             }
         }
     }

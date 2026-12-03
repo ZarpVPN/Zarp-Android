@@ -88,15 +88,17 @@ fun ZarpRoot(vm: MainViewModel, withVpnPermission: (() -> Unit) -> Unit) {
     }
 
     val guarded: (() -> Unit) -> Unit = { action ->
-        if (settings?.useProxy == true || vm.accountRegistered) connectWithPermission(action)
-        else withWarpConsent { register(vm.foreignVpnActive(), action) }
+        val s = settings
+        if (s?.usesWarp == false || vm.accountRegistered || (s?.useProxy == true && vm.foreignVpnActive())) {
+            connectWithPermission(action)
+        } else withWarpConsent { register(vm.foreignVpnActive(), action) }
     }
 
     // auto-connect once per process start, only when nothing needs the user's answer
     var autoTried by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(settings?.autoConnect) {
         val s = settings ?: return@LaunchedEffect
-        if (!autoTried && s.autoConnect && status.state == EngineState.Idle && (s.useProxy || s.tosAccepted || vm.accountRegistered)) {
+        if (!autoTried && s.autoConnect && status.state == EngineState.Idle && (!s.usesWarp || s.tosAccepted || vm.accountRegistered)) {
             autoTried = true
             if (!vm.foreignVpnActive()) guarded { vm.connect() }
         }

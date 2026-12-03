@@ -161,6 +161,33 @@ class SubscriptionTest {
         assertTrue(cancelled.disconnected)
     }
 
+    @Test fun serverModeSavesImmediatelyWithoutDownloadingOrReplacingTheSource() = runTest {
+        var settings = AppSettings()
+        val repository = ServerRepository({ settings }, { settings = it(settings) }, {
+            error("Changing server mode must not download a subscription")
+        }, LogBus())
+
+        repository.setServerMode(true)
+        assertTrue(settings.useProxy)
+        assertFalse(settings.cascade)
+        assertEquals("", settings.proxyUri)
+
+        val snapshot = SubscriptionSnapshot(Subscription.sourceId(source), listOf(link), 1000)
+        val selected = ProxyProfile.parse(link).id
+        settings = settings.copy(proxyUri = source, subscription = snapshot, serverSelectionId = selected, cascade = true)
+        repository.setServerMode(false)
+        assertFalse(settings.useProxy)
+        assertFalse(settings.cascade)
+        assertTrue(repository.save("unsaved link", "", cascade = false))
+        repository.setServerMode(true)
+
+        assertTrue(settings.useProxy)
+        assertFalse(settings.cascade)
+        assertEquals(source, settings.proxyUri)
+        assertEquals(snapshot, settings.subscription)
+        assertEquals(selected, settings.serverSelectionId)
+    }
+
     @Test fun cacheIsBoundToSourceAndSurvivesFailedRefreshAndRestart() = runTest {
         var now = 100_000L
         var settings = AppSettings(useProxy = true, proxyUri = source)
@@ -171,7 +198,7 @@ class SubscriptionTest {
         val repository = ServerRepository({ settings }, { settings = it(settings) }, {
             calls++; error?.let { throw it }; answer
         }, logs, { now })
-        assertTrue(repository.save(source, "", true))
+        assertTrue(repository.save(source, ""))
         val selected = ProxyProfile.parse(link).id
         settings = settings.copy(serverSelectionId = selected)
         val encoded = SubscriptionSnapshot.encode(settings.subscription!!)
@@ -182,12 +209,12 @@ class SubscriptionTest {
         error = SubscriptionException("network")
         assertEquals(listOf(link), repository.ensure(settings).subscription!!.links)
         assertEquals(selected, settings.serverSelectionId)
-        assertFalse(repository.save(source, "", true))
+        assertFalse(repository.save(source, ""))
         assertEquals("proxy.subKept", repository.importState.value.error!!.key)
         assertEquals(listOf(link), settings.subscription!!.links)
         error = null
         answer = SubscriptionResult(listOf(link.replace("server.example.com", "other.example.com")))
-        assertTrue(repository.save(source, "", true))
+        assertTrue(repository.save(source, ""))
         assertEquals(selected, settings.serverSelectionId)
         assertTrue(ServerPairs.profiles(settings).none { it.id == selected })
         assertTrue(ServerPairs.profiles(settings.copy(proxyUri = "https://other.example.com/list")).isEmpty())

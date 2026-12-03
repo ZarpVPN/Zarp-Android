@@ -12,7 +12,9 @@ Zarp itself is always outside its own VPN. Android's allowlist and denylist are 
 
 Open **Strategies → Endpoints and protocol**.
 
-For WARP, enter one numeric `IP:port` or `[IPv6]:port` per line. Blank lines and `#` comments are accepted. An empty list restores the registered/default WARP endpoints. These must be compatible MASQUE endpoints with the pinned WARP key; this field cannot turn an arbitrary proxy into WARP. A scan rotates through the custom list, including rechecks. With a single address, rechecks use a fresh connection but cannot isolate the server endpoint. Persistent connections use the last successfully tested address from that list.
+For WARP, enter one numeric `IP:port` or `[IPv6]:port` per line. Blank lines and `#` comments are accepted. An empty list restores the registered/default WARP endpoints. Entries must be compatible MASQUE endpoints with the pinned WARP key.
+
+Scans and connections try the next custom address if an address fails. With test isolation enabled, rechecks prefer a different address and always open a fresh tunnel. A connection starts with the last successfully tested address when it is still in the list. When an active tunnel goes down, recovery tries the other custom addresses before retrying its failed address.
 
 Enable **Use my server instead of WARP** to import a server link or HTTPS subscription.
 
@@ -117,8 +119,13 @@ Old single-link settings still parse, but their old plain result/selection canno
 certify a strategy/server pair and are removed. Removed built-in ids are also
 dropped without crashing. Other preferences, routing and app selections remain.
 
-Custom WARP endpoints and test isolation are ignored in server mode and the UI
-explains that limitation. Long scans use a foreground connectivity-check service.
+In server mode, **Cascade** uses the custom WARP endpoints and test isolation
+settings for the first hop. VLESS, Trojan, Hysteria2, and XHTTP over HTTP/2 or
+HTTP/3 can connect through it. Profiles without transport encryption require
+**Allow unencrypted servers** in Settings.
+Zarp tests the WARP hop and then checks HTTPS through the selected server.
+The server connection travels through WARP, and the final traffic exits through
+the server. Long scans use a foreground connectivity-check service.
 The active pair belongs to the running engine and survives activity recreation.
 
 The default requires a real strategy. **Allow a connection without a strategy**

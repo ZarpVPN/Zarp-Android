@@ -13,8 +13,7 @@ object EndpointParser {
             val port = portText.toIntOrNull()
             require(port != null && port in 1..65535) { "endpoint.invalid" }
             if (ipv6) {
-                require(host.contains(':') && host.all { it in "0123456789abcdefABCDEF:." }) { "endpoint.invalid" }
-                require(runCatching { InetAddress.getByName(host) }.isSuccess) { "endpoint.invalid" }
+                require(ipv6Address(host) != null) { "endpoint.invalid" }
             } else {
                 val parts = host.split('.')
                 require(parts.size == 4 && parts.all { p ->
@@ -23,4 +22,17 @@ object EndpointParser {
             }
             if (ipv6) "[$host]:$port" else "$host:$port"
         }.distinct().toList()
+
+    /** A native tunnel can report a different spelling of the same IPv6 address. */
+    internal fun addressKey(endpoint: String): String {
+        if (!endpoint.startsWith('[')) return endpoint
+        val address = ipv6Address(endpoint.substringAfter('[').substringBefore(']'))?.hostAddress ?: return endpoint
+        val port = endpoint.substringAfter("]:")
+        return if (':' in address) "[$address]:$port" else "$address:$port"
+    }
+
+    private fun ipv6Address(host: String): InetAddress? {
+        if (':' !in host || !host.all { it in "0123456789abcdefABCDEF:." }) return null
+        return runCatching { InetAddress.getByName(host) }.getOrNull()
+    }
 }

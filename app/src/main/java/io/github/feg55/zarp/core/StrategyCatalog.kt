@@ -53,9 +53,13 @@ object StrategyCatalog {
         countries = if ("vk" in args) setOf("ru") else setOf("ru", "ir", "cn"),
     )
 
-    fun forSettings(settings: AppSettings): List<Strategy> = if (settings.useProxy) {
-        ServerPairs.build(load(settings.customStrategies), ServerPairs.profiles(settings), settings.allowPlainServer)
-    } else load(settings.customStrategies)
+    fun forSettings(settings: AppSettings, onSkipped: (String) -> Unit = {}): List<Strategy> {
+        val catalog = load(settings.customStrategies, onSkipped)
+        if (!settings.useProxy) return catalog
+        val profiles = ServerPairs.profiles(settings)
+        return if (settings.cascade) ServerPairs.cascade(catalog, profiles, settings.allowPlainServer)
+        else ServerPairs.build(catalog, profiles, settings.allowPlainServer)
+    }
 
     /** Built-in + custom strategies (Zarp's strategies.txt format: `Name | transport | args`). */
     fun load(customText: String, onSkipped: (String) -> Unit = {}): List<Strategy> =

@@ -23,15 +23,16 @@ const typeZarpDial = "zarp-dial"
 // ServerOptions describes one connection to the user's own server and the strategy applied to it.
 // Create it with NewServerOptions.
 type ServerOptions struct {
-	host         string
-	address      string
-	port         int
-	quic         bool
-	tcpDesync    string
-	fakes        []fakeStep
-	blobs        map[string][]byte
-	xrayOutbound string
-	timeoutMs    int
+	host          string
+	address       string
+	port          int
+	quic          bool
+	tcpDesync     string
+	fakes         []fakeStep
+	blobs         map[string][]byte
+	xrayOutbound  string
+	warpSocksPort int
+	timeoutMs     int
 }
 
 // NewServerOptions returns empty options.
@@ -67,6 +68,9 @@ func (o *ServerOptions) AddFake(blob string, repeats, ttl4, ttl6 int) {
 // the proxy reaches it through an in-process Xray bridge instead of a sing-box protocol outbound.
 func (o *ServerOptions) SetXrayOutbound(outboundJSON string) { o.xrayOutbound = outboundJSON }
 
+// SetWarpSocksPort makes the Xray server connection use the local WARP SOCKS5 listener.
+func (o *ServerOptions) SetWarpSocksPort(port int) { o.warpSocksPort = port }
+
 // SetConnectTimeoutMs bounds every connection attempt to the server.
 func (o *ServerOptions) SetConnectTimeoutMs(ms int) { o.timeoutMs = ms }
 
@@ -77,13 +81,20 @@ func newServerSession(o *ServerOptions, sockets SocketFactory) (*serverSession, 
 	if strings.TrimSpace(o.host) == "" || o.port < 1 || o.port > 65535 {
 		return nil, errors.New("the server needs a name and a port")
 	}
-	if net.ParseIP(o.address) == nil {
+	if o.warpSocksPort == 0 && net.ParseIP(o.address) == nil {
 		return nil, errors.New("the server address must be an IP address")
 	}
 	s := &serverSession{
 		host: o.host, address: o.address, port: o.port, quic: o.quic,
 		fakes: o.fakes, blobs: o.blobs, sockets: sockets,
 		timeout: time.Duration(o.timeoutMs) * time.Millisecond,
+	}
+	if o.warpSocksPort != 0 {
+		if o.warpSocksPort < 1 || o.warpSocksPort > 65535 || o.xrayOutbound == "" || o.tcpDesync != "" || len(o.fakes) != 0 {
+			return nil, errors.New("invalid Xray cascade options")
+		}
+		s.warp = newWarpSocksClient(o.warpSocksPort, s.dialTimeout())
+		s.warpCtx, s.cancelWarp = context.WithCancel(context.Background())
 	}
 	if o.tcpDesync != "" {
 		if o.quic {

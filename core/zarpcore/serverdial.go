@@ -27,6 +27,8 @@ import (
 	"syscall"
 	"time"
 	"unicode"
+
+	"github.com/sagernet/sing/protocol/socks"
 )
 
 // fakeStep is one `fake` step of a QUIC strategy: the blob is sent repeats times, optionally with a low TTL.
@@ -110,15 +112,18 @@ func classifyError(err error) string {
 
 // serverSession holds what every dialer of one connection to the server shares.
 type serverSession struct {
-	host    string // the name in the link: what the protocol believes it dials
-	address string // the IP address the app resolved, the one that is really dialled
-	port    int
-	quic    bool // the outer transport is QUIC over UDP
-	tcp     *desyncSpec
-	fakes   []fakeStep
-	blobs   map[string][]byte
-	sockets SocketFactory
-	timeout time.Duration
+	host       string // the name in the link: what the protocol believes it dials
+	address    string // the IP address the app resolved, the one that is really dialled
+	port       int
+	quic       bool // the outer transport is QUIC over UDP
+	tcp        *desyncSpec
+	fakes      []fakeStep
+	blobs      map[string][]byte
+	sockets    SocketFactory
+	warp       *socks.Client
+	warpCtx    context.Context
+	cancelWarp context.CancelFunc
+	timeout    time.Duration
 
 	mu      sync.Mutex
 	lastErr string

@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import io.github.feg55.zarp.core.StrategyCatalog
 import io.github.feg55.zarp.core.StrategyFilter
@@ -76,15 +77,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun saveSource(source: String, endpoints: String, useProxy: Boolean) {
+    fun setServerMode(enabled: Boolean) {
+        if (status.value.state.busy || zarp.serverImportJob?.isActive == true) return
+        zarp.appScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            zarp.servers.setServerMode(enabled)
+            engine.refreshSavedState()
+        }
+    }
+
+    fun saveSource(source: String, endpoints: String, cascade: Boolean) {
         if (status.value.state.busy || zarp.serverImportJob?.isActive == true) return
         zarp.serverImportJob = zarp.appScope.launch {
-            if (zarp.servers.save(source, endpoints, useProxy)) engine.refreshSavedState()
+            if (zarp.servers.save(source, endpoints, cascade)) engine.refreshSavedState()
         }
     }
     fun refreshSource() {
         val s = settings.value ?: return
-        saveSource(s.proxyUri, s.customEndpoints, s.useProxy)
+        saveSource(s.proxyUri, s.customEndpoints, s.cascade)
     }
     fun deleteSource() {
         if (status.value.state.busy || zarp.serverImportJob?.isActive == true) return

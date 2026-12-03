@@ -1,9 +1,8 @@
 package io.github.feg55.zarp.core
 
 /**
- * WARP endpoints for isolated tests. Port of Zarp's Warp.NextEndpoint: every test
- * goes to an endpoint (IP:port) not used by the previous one, so a strategy cannot
- * inherit DPI state from an earlier successful connection.
+ * Rotates the starting address for isolated WARP tests to reduce reuse of
+ * network state from earlier connections.
  */
 class WarpEndpoints {
     private var seq = 0

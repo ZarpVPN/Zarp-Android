@@ -278,6 +278,53 @@ func TestServerProxyTCPStrategy(t *testing.T) {
 	}
 }
 
+func startCascadeTestUpstream(t *testing.T) *Proxy {
+	t.Helper()
+	config := localProxyConfig(obj{"type": "direct", "tag": "proxy"}, []obj{
+		{"domain": []string{testHost}, "action": "route", "outbound": "proxy", "override_address": "127.0.0.1"},
+	})
+	upstream, err := NewProxy(configText(t, config))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(upstream.Close)
+	return upstream
+}
+
+func TestServerCascadeThroughSOCKS(t *testing.T) {
+	cert, key := certFor(t, testHost)
+	for _, protocol := range []string{"vless", "trojan", "hysteria2"} {
+		t.Run(protocol, func(t *testing.T) {
+			port := startBoxServer(t, protocol, cert, key, nil)
+			upstream := startCascadeTestUpstream(t)
+
+			out := obj{
+				"type": protocol, "server": testHost, "server_port": port,
+				"tls": obj{"enabled": true, "server_name": testHost, "certificate": []string{cert}},
+			}
+			if protocol == "vless" {
+				out["uuid"] = testUUID
+				out["packet_encoding"] = "xudp"
+			} else {
+				out["password"] = "test-password"
+			}
+			config := serverConfig(out, port)
+			config["outbounds"].([]obj)[1] = obj{
+				"type": "socks", "tag": "server-dial", "server": "127.0.0.1",
+				"server_port": upstream.SocksPort(), "version": "5",
+			}
+			cascade, err := NewProxy(configText(t, config))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer cascade.Close()
+			// The server name resolves only through the upstream SOCKS routing rule.
+			checkTCP(t, cascade.SocksPort(), tcpEcho(t))
+			checkUDP(t, cascade.SocksPort())
+		})
+	}
+}
+
 func itoa(n int) string { return strconv.Itoa(n) }
 
 func atoi(s string) int {

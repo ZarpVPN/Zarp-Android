@@ -387,6 +387,37 @@ func TestXhttpOverQUICWithFakes(t *testing.T) {
 	}
 }
 
+func TestXhttpCascadeThroughSOCKS(t *testing.T) {
+	xrayExe(t)
+	for _, alpn := range []string{"h2", "h3"} {
+		t.Run(alpn, func(t *testing.T) {
+			certFile, keyFile, pin := writeCert(t)
+			srv := startXrayServer(t, obj{
+				"network": "xhttp", "security": "tls",
+				"tlsSettings": obj{
+					"certificates": []obj{{"certificateFile": certFile, "keyFile": keyFile}},
+					"alpn":         []string{alpn},
+				},
+				"xhttpSettings": obj{"path": "/xh"},
+			})
+			upstream := startCascadeTestUpstream(t)
+			stream := obj{
+				"network": "xhttp", "security": "tls",
+				"tlsSettings":   obj{"serverName": testHost, "alpn": []string{alpn}, "pinnedPeerCertSha256": pin},
+				"xhttpSettings": obj{"path": "/xh", "mode": "packet-up"},
+			}
+			p := startXhttpProxy(t, srv.port, alpn == "h3", stream, func(o *ServerOptions) {
+				o.SetServer(testHost, testHost, srv.port)
+				o.SetWarpSocksPort(upstream.SocksPort())
+			})
+			expectTraffic(t, p)
+			if p.ForeignConnections() != 0 {
+				t.Fatal("the cascade dialed outside the configured server")
+			}
+		})
+	}
+}
+
 func TestXhttpReality(t *testing.T) {
 	xrayExe(t)
 	keys := xrayRun(t, "x25519")
@@ -431,6 +462,14 @@ func TestXhttpReality(t *testing.T) {
 	if p.SplitCount() < 1 || p.SplitCount() != p.ServerConnections() {
 		t.Fatalf("connections %d, cut ClientHellos %d\n%s", p.ServerConnections(), p.SplitCount(), srv.logs())
 	}
+	p.Close()
+	upstream := startCascadeTestUpstream(t)
+	cascade := startXhttpProxy(t, srv.port, false, stream, func(o *ServerOptions) {
+		o.SetServer(testHost, testHost, srv.port)
+		o.SetWarpSocksPort(upstream.SocksPort())
+	})
+	expectTraffic(t, cascade)
+	cascade.Close()
 	// a wrong public key must not connect
 	wrong := strings.Replace(stream["realitySettings"].(obj)["publicKey"].(string), public[:3], "AAA", 1)
 	bad := obj{"network": "xhttp", "security": "reality",

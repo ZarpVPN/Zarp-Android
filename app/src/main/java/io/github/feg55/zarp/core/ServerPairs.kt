@@ -23,6 +23,17 @@ object ServerPairs {
         }
     }
 
+    fun cascade(strategies: List<Strategy>, servers: List<ProxyProfile>, allowPlain: Boolean): List<Strategy> {
+        val names = names(servers)
+        val compatible = servers.withIndex().filter { it.value.supportsCascade(allowPlain) }
+        return strategies.filter { it.isWarp && it.supported && it.usesDesync }.flatMap { strategy ->
+            compatible.map { (index, server) ->
+                strategy.copy(id = "cascade@" + strategy.id + "@" + server.id,
+                    title = strategy.name + " + " + names[index], nameKey = null, profile = server, warpStrategy = strategy)
+            }
+        }
+    }
+
     fun names(servers: List<ProxyProfile>): List<String> {
         val originals = servers.map { it.displayName }
         val used = mutableSetOf<String>()
