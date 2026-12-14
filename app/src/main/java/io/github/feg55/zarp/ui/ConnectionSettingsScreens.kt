@@ -122,7 +122,7 @@ fun EndpointsScreen(vm: MainViewModel, back: () -> Unit, modifier: Modifier = Mo
     val accountBusy by vm.accountBusy.collectAsStateWithLifecycle()
     val busy = vm.status.collectAsStateWithLifecycle().value.state.busy || importing.loading || accountBusy
     var custom by rememberSaveable(s.customEndpoints) { mutableStateOf(s.customEndpoints) }
-    val useProxy = s.useProxy
+    var useProxy by rememberSaveable(s.useProxy, s.proxyUri) { mutableStateOf(s.useProxy) }
     var cascade by rememberSaveable(s.useProxy, s.cascade) { mutableStateOf(s.cascade) }
     val cascadeEnabled = useProxy && cascade
     var uri by rememberSaveable(s.proxyUri) { mutableStateOf(s.proxyUri) }
@@ -131,12 +131,18 @@ fun EndpointsScreen(vm: MainViewModel, back: () -> Unit, modifier: Modifier = Mo
     val subscription = remember(uri) { Subscription.isUrl(uri) }
     val profiles by vm.serverProfiles.collectAsStateWithLifecycle()
     val names = remember(profiles) { ServerPairs.names(profiles) }
-    val dirty = custom != s.customEndpoints || useProxy && (uri != s.proxyUri || cascadeEnabled != s.cascade)
+    val dirty = useProxy != s.useProxy || ((!useProxy || cascadeEnabled) && custom != s.customEndpoints) || useProxy && (uri != s.proxyUri || cascadeEnabled != s.cascade)
     val unavailable = s.serverSelectionId != null && profiles.none { it.id == s.serverSelectionId }
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             SettingsHeader(L.t("endpoint.title"), back)
-            SwitchRow(L.t("proxy.enable"), useProxy, vm::setServerMode, enabled = !busy)
+            SwitchRow(L.t("proxy.enable"), useProxy, { enabled ->
+                if (enabled && Subscription.explainSource(s.proxyUri) != null) useProxy = true
+                else {
+                    useProxy = enabled
+                    vm.setServerMode(enabled)
+                }
+            }, enabled = !busy)
             if (useProxy) {
                 SwitchRow(L.t("cascade.title"), cascade, { cascade = it }, enabled = !busy)
                 SettingsHint(L.t(if (cascadeEnabled) "cascade.hint" else "proxy.hint"))
@@ -168,13 +174,13 @@ fun EndpointsScreen(vm: MainViewModel, back: () -> Unit, modifier: Modifier = Mo
             }
             SettingsHint(L.t("endpoint.applies"))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                DarkButton(L.t("btn.save"), { vm.saveSource(uri, custom, cascadeEnabled) }, Modifier.weight(1f), primary = true,
+                DarkButton(L.t("btn.save"), { vm.saveSource(uri, custom, cascadeEnabled, useProxy) }, Modifier.weight(1f), primary = true,
                     enabled = !busy && (dirty || useProxy && subscription) && (!useProxy || issue == null) &&
                         (useProxy && !cascadeEnabled || endpointValid))
                 if (importing.loading) DarkButton(L.t("btn.cancel"), vm::cancelImport)
                 else if (s.proxyUri.isNotEmpty()) DarkButton(L.t("proxy.delete"), vm::deleteSource, enabled = !busy)
             }
-            if (s.useProxy && Subscription.isUrl(s.proxyUri)) {
+            if (useProxy && s.useProxy && Subscription.isUrl(s.proxyUri)) {
                 DarkButton(L.t("proxy.refresh"), vm::refreshSource, Modifier.fillMaxWidth(), enabled = !busy && !dirty)
                 s.subscription?.let { cached ->
                     val time = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT)
@@ -182,15 +188,15 @@ fun EndpointsScreen(vm: MainViewModel, back: () -> Unit, modifier: Modifier = Mo
                     SettingsHint(L.t("proxy.subStatus", profiles.size, time, cached.unsupported + cached.refused + cached.truncated))
                 }
             }
-            if (s.useProxy) {
+            if (useProxy && s.useProxy) {
                 SectionTitle(L.t("server.connections"))
                 if (unavailable) SettingsHint(L.t("server.unavailable"), error = true)
                 ConnectionChoice(L.t("server.automatic"), null, s.serverSelectionId, !busy, vm::selectServer)
             }
         }
-        if (s.useProxy) items(profiles, key = { it.id }) { profile ->
+        if (useProxy && s.useProxy) items(profiles, key = { it.id }) { profile ->
             Column {
-                val compatible = !s.cascade || profile.supportsCascade(s.allowPlainServer)
+                val compatible = !cascadeEnabled || profile.supportsCascade(s.allowPlainServer)
                 ConnectionChoice(names[profiles.indexOf(profile)], profile.id, s.serverSelectionId, !busy && compatible, vm::selectServer)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     ConnectionChip(profile.protocolTitle)
@@ -199,8 +205,8 @@ fun EndpointsScreen(vm: MainViewModel, back: () -> Unit, modifier: Modifier = Mo
                     if (profile.hasEch) ConnectionChip(L.t("server.ech"))
                 }
                 if (!compatible) SettingsHint(L.t("cascade.unsupported"), error = true)
-                if (!s.cascade && !profile.hasTls && !s.allowPlainServer) SettingsHint(L.t("proxy.noHandshake"), error = true)
-                if (!s.cascade && !profile.hasTls && s.allowPlainServer) Text(L.t("server.plainOnly"), color = androidx.compose.ui.graphics.Color(0xFFFFC857), fontSize = 13.sp)
+                if (!cascadeEnabled && !profile.hasTls && !s.allowPlainServer) SettingsHint(L.t("proxy.noHandshake"), error = true)
+                if (!cascadeEnabled && !profile.hasTls && s.allowPlainServer) Text(L.t("server.plainOnly"), color = androidx.compose.ui.graphics.Color(0xFFFFC857), fontSize = 13.sp)
                 if (profile.obfuscated) SettingsHint(L.t("server.salamander"))
             }
         }

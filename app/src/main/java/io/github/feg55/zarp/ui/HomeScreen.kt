@@ -26,6 +26,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -34,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -56,6 +58,7 @@ fun HomeScreen(vm: MainViewModel, guarded: (() -> Unit) -> Unit, modifier: Modif
     val state = status.state
     val accountBusy by vm.accountBusy.collectAsStateWithLifecycle()
     val busy = state.busy || accountBusy
+    val uriHandler = LocalUriHandler.current
 
     val power: @Composable (Dp) -> Unit = { size ->
         PowerButton(
@@ -100,6 +103,11 @@ fun HomeScreen(vm: MainViewModel, guarded: (() -> Unit) -> Unit, modifier: Modif
                 else -> "main.subtitle"
             }
             Text(L.t(subtitle), color = Zc.TextDim, fontSize = 14.sp, textAlign = TextAlign.Center)
+            vm.appRelease?.let { release ->
+                TextButton(onClick = { runCatching { uriHandler.openUri(release.page) } }) {
+                    Text(L.t("update.download", release.version), color = Zc.Accent)
+                }
+            }
 
             if (short) {
                 Spacer(Modifier.height(16.dp))

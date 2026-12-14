@@ -347,3 +347,4 @@ warpPlus.rejected = Cloudflare 拒绝了请求。请检查密钥、订阅和设�
 warpPlus.storageFailed = 无法保存 WARP 设备。请检查可用存储空间后重试。
 
 btn.licenses = 许可证
+update.download = 下载 Zarp {0}

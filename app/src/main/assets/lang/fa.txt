@@ -321,3 +321,4 @@ warpPlus.rateLimit = محدودیت درخواست Cloudflare رسیده است.
 warpPlus.rejected = Cloudflare درخواست را رد کرد. کلید، اشتراک و محدودیت دستگاه‌ها را بررسی کنید.
 warpPlus.storageFailed = ذخیره دستگاه WARP ممکن نشد. فضای خالی را بررسی و دوباره تلاش کنید.
 btn.licenses = مجوزها
+update.download = دانلود Zarp {0}

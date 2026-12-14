@@ -113,6 +113,8 @@ A search runs each strategy on its own tunnel and endpoint and fetches `cdn-cgi/
 
 ### Privacy
 
+At startup, release builds check the GitHub Releases API for a newer Android version.
+
 Zarp has no telemetry and does not collect personal data. Its connection checks and tunnel setup use:
 
 - `api.cloudflareclient.com`, to register/enroll a WARP device and, on request, read the account or link a WARP+ subscription; protected registration can use Cloudflare's published orchestration IPs with the same verified TLS hostname;

@@ -79,7 +79,7 @@ class DataStoreZarpStore(context: Context) : ZarpStore {
             bypassCountries = p[Keys.countries] ?: emptySet(),
             customEndpoints = p[Keys.endpoints].orEmpty(),
             strategyCountry = p[Keys.country] ?: "all",
-            useProxy = p[Keys.useProxy] ?: false,
+            useProxy = p[Keys.useProxy] == true && !p[Keys.proxyUri].isNullOrBlank(),
             cascade = p[Keys.cascade] ?: false,
             proxyUri = p[Keys.proxyUri].orEmpty(),
             subscription = p[Keys.subscription]?.let(SubscriptionSnapshot::decode),

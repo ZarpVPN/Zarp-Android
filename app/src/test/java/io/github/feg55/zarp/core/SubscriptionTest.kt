@@ -168,21 +168,25 @@ class SubscriptionTest {
         }, LogBus())
 
         repository.setServerMode(true)
-        assertTrue(settings.useProxy)
+        assertFalse(settings.useProxy)
         assertFalse(settings.cascade)
         assertEquals("", settings.proxyUri)
+
+        assertTrue(repository.save(link, "bad-endpoint", serverMode = true))
+        assertTrue(settings.useProxy)
+        assertEquals("", settings.customEndpoints)
 
         val snapshot = SubscriptionSnapshot(Subscription.sourceId(source), listOf(link), 1000)
         val selected = ProxyProfile.parse(link).id
         settings = settings.copy(proxyUri = source, subscription = snapshot, serverSelectionId = selected, cascade = true)
         repository.setServerMode(false)
         assertFalse(settings.useProxy)
-        assertFalse(settings.cascade)
+        assertTrue(settings.cascade)
         assertTrue(repository.save("unsaved link", "", cascade = false))
         repository.setServerMode(true)
 
         assertTrue(settings.useProxy)
-        assertFalse(settings.cascade)
+        assertTrue(settings.cascade)
         assertEquals(source, settings.proxyUri)
         assertEquals(snapshot, settings.subscription)
         assertEquals(selected, settings.serverSelectionId)

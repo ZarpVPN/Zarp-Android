@@ -347,3 +347,4 @@ warpPlus.rejected = Cloudflare rechazó la solicitud. Comprueba la clave, la sus
 warpPlus.storageFailed = No se pudo guardar el dispositivo WARP. Comprueba el espacio disponible.
 
 btn.licenses = Licencias
+update.download = Descargar Zarp {0}

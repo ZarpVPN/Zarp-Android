@@ -1,0 +1,9 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <application>
+        <activity android:name=".MainActivity" tools:node="remove" />
+        <service android:name=".vpn.ZarpVpnService" tools:node="remove" />
+        <service android:name=".vpn.ScanKeepAliveService" tools:node="remove" />
+    </application>
+    <instrumentation android:name="io.github.feg55.zarp.AuditRunner" android:targetPackage="io.github.feg55.zarp.audit" />
+</manifest>

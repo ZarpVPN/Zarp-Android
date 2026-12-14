@@ -23,22 +23,24 @@ class ServerRepository(
     val importState = state.asStateFlow()
 
     suspend fun setServerMode(enabled: Boolean) = mutex.withLock {
-        update { it.copy(useProxy = enabled, cascade = enabled && it.cascade) }
+        update { it.copy(useProxy = enabled && Subscription.explainSource(it.proxyUri) == null) }
         state.value = ServerImportState()
     }
 
-    suspend fun save(source: String, endpoints: String, cascade: Boolean = false): Boolean = mutex.withLock {
+    suspend fun save(source: String, endpoints: String, cascade: Boolean = false, serverMode: Boolean? = null): Boolean = mutex.withLock {
         state.value = ServerImportState(loading = true)
         try {
             val saved = read()
-            val useProxy = saved.useProxy
+            val useProxy = serverMode ?: saved.useProxy
             val value = if (useProxy) source.trim() else saved.proxyUri
             if (useProxy) Subscription.explainSource(value)?.let { throw ZarpException(it) }
             if (!useProxy || cascade) EndpointParser.parse(endpoints)
             val snapshot = if (useProxy && Subscription.isUrl(value)) fetch(value) else null
             update { previous ->
                 previous.copy(
-                    proxyUri = value, customEndpoints = endpoints.trim(), cascade = useProxy && cascade,
+                    useProxy = useProxy, proxyUri = value,
+                    customEndpoints = if (!useProxy || cascade) endpoints.trim() else previous.customEndpoints,
+                    cascade = if (useProxy) cascade else previous.cascade,
                     subscription = if (snapshot != null) snapshot else if (previous.proxyUri == value) previous.subscription else null,
                     serverSelectionId = if (previous.proxyUri == value) previous.serverSelectionId else null,
                 )

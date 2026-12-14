@@ -347,3 +347,4 @@ warpPlus.rejected = Cloudflare hat die Anfrage abgelehnt. Prüfen Sie Schlüssel
 warpPlus.storageFailed = Das WARP-Gerät konnte nicht gespeichert werden. Prüfen Sie den freien Speicher.
 
 btn.licenses = Lizenzen
+update.download = Zarp {0} herunterladen

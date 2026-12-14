@@ -347,3 +347,4 @@ warpPlus.rejected = Cloudflare отклонил запрос. Проверьте
 warpPlus.storageFailed = Не удалось сохранить устройство WARP. Проверьте свободное место и повторите попытку.
 
 btn.licenses = Лицензии
+update.download = Скачать Zarp {0}

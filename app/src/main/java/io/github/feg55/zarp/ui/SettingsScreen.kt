@@ -61,7 +61,7 @@ fun SettingsScreen(vm: MainViewModel, modifier: Modifier = Modifier, registerWar
         }
         SwitchRow(L.t("opt.isolate"), s.isolateTests, { v -> vm.updateSettings { it.copy(isolateTests = v) } }, enabled = s.usesWarp)
         if (!s.usesWarp) SettingsHint(L.t("server.warpOnly"))
-        SwitchRow(L.t(if (s.cascade) "cascade.allowPlain" else "server.allowPlain"),
+        SwitchRow(L.t(if (s.useProxy && s.cascade) "cascade.allowPlain" else "server.allowPlain"),
             s.allowPlainServer, { v -> vm.updateSettings { it.copy(allowPlainServer = v) } }, enabled = !busy && s.useProxy)
         if (s.useProxy && !s.cascade) SettingsHint(L.t("server.plainHint"))
         if (s.allowPlainServer && s.useProxy && !s.cascade) Text(L.t("server.plainOnly"), color = androidx.compose.ui.graphics.Color(0xFFFFC857), fontSize = 13.sp)

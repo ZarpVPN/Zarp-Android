@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import io.github.feg55.zarp.BuildConfig
 import io.github.feg55.zarp.ZarpApp
 import io.github.feg55.zarp.core.AppSettings
 import io.github.feg55.zarp.core.L
@@ -23,12 +24,20 @@ import io.github.feg55.zarp.core.StrategyFilter
 import io.github.feg55.zarp.core.ServerPairs
 import io.github.feg55.zarp.core.RoutingPreset
 import io.github.feg55.zarp.core.RoutingSettings
+import io.github.feg55.zarp.net.AppRelease
+import io.github.feg55.zarp.net.AppUpdates
 import kotlinx.coroutines.launch
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val zarp = app as ZarpApp
     val engine = zarp.engine
     val log = zarp.log
+    var appRelease by mutableStateOf<AppRelease?>(null)
+        private set
+
+    init {
+        if (!BuildConfig.DEBUG) viewModelScope.launch { appRelease = AppUpdates.check(BuildConfig.VERSION_NAME) }
+    }
 
     val status = engine.status
     val results = engine.results
@@ -85,10 +94,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun saveSource(source: String, endpoints: String, cascade: Boolean) {
+    fun saveSource(source: String, endpoints: String, cascade: Boolean, serverMode: Boolean? = null) {
         if (status.value.state.busy || zarp.serverImportJob?.isActive == true) return
         zarp.serverImportJob = zarp.appScope.launch {
-            if (zarp.servers.save(source, endpoints, cascade)) engine.refreshSavedState()
+            if (zarp.servers.save(source, endpoints, cascade, serverMode)) engine.refreshSavedState()
         }
     }
     fun refreshSource() {

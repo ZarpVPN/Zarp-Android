@@ -349,3 +349,4 @@ warpPlus.rejected = Cloudflare rejected the request. Check the key, subscription
 warpPlus.storageFailed = Could not save the WARP device. Check free storage and retry.
 
 btn.licenses = Licenses
+update.download = Download Zarp {0}

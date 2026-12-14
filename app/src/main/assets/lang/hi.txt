@@ -347,3 +347,4 @@ warpPlus.rejected = Cloudflare ने अनुरोध अस्वीका�
 warpPlus.storageFailed = WARP डिवाइस सहेजा नहीं जा सका। उपलब्ध स्टोरेज जाँचें।
 
 btn.licenses = लाइसेंस
+update.download = Zarp {0} डाउनलोड करें

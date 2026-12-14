@@ -70,6 +70,13 @@ android {
             applicationIdSuffix = ".debug"
             resValue("string", "app_name", "Zarp debug")
         }
+        if (providers.gradleProperty("zarp.audit").orNull == "true") {
+            create("audit") {
+                initWith(getByName("debug"))
+                applicationIdSuffix = ".audit"
+                matchingFallbacks += "debug"
+            }
+        }
         release {
             resValue("string", "app_name", "Zarp")
             // without the variables the release APK stays unsigned
